@@ -10,7 +10,7 @@ Câu hỏi của nhóm: lấy checkpoint `timbrooks/instruct-pix2pix` fine-tune 
 |---|---|
 | **`A2_Server.ipynb`** | **Notebook chính** trên server GPU: pilot → train dài có lưu U-Net theo mốc → chọn mốc trên validation → test một lần → đường đánh đổi guidance → ví dụ, phiếu chấm mù → xuất kết quả |
 | `A2_Colab_InstructPix2Pix.ipynb` | Bản chạy trên Colab A100 (train 2.000 bước), giữ làm phương án dự phòng |
-| `instructpix2pix/` | Code: `prepare_data.py` (chia theo ảnh gốc), `train_instruct_pix2pix.py` (Diffusers v0.35.1, có chỉnh sửa), `compare.py` (đánh giá), `fetch_server_bundle.py` (tải bundle từ Drive), `tests/` |
+| `instructpix2pix/` | Code: `prepare_data.py` (chia theo ảnh gốc), `prepare_magicbrush.py` (thu gọn và dựng MagicBrush cùng định dạng), `train_instruct_pix2pix.py` (Diffusers v0.35.1, có chỉnh sửa), `compare.py` (đánh giá), `fetch_server_bundle.py` (tải bundle từ Drive), `tests/` |
 | `docs/` | [`SERVER.md`](docs/SERVER.md) (chạy trên server), [`A2.1_Plan.md`](docs/A2.1_Plan.md) (kế hoạch A2.1) |
 | `figures/paper/` | Hình trích từ paper, dùng trong kế hoạch và báo cáo |
 | `papers/` | PDF paper (không commit) |
@@ -25,7 +25,7 @@ pip install gdown
 python A2/instructpix2pix/fetch_server_bundle.py --url "<link thư mục server_bundle>"
 ```
 
-Script kiểm tra kích thước và sha256, giải nén vào `~/datasets/ip2p_data` và `~/hf_home`, kiểm tra split không rò rỉ, cache offline đủ và phiên bản torch (2.6 ≤ torch < 2.15). Sau đó mở `A2/A2_Server.ipynb` và chạy từ trên xuống. Chi tiết và cách tạo lại bundle: [docs/SERVER.md](docs/SERVER.md).
+Script kiểm tra kích thước và sha256, giải nén vào `~/datasets/ip2p_data` và `~/hf_home` (và dựng `~/datasets/magicbrush_data` nếu bundle có MagicBrush), kiểm tra split không rò rỉ, cache offline đủ và phiên bản torch (2.6 ≤ torch < 2.15). Sau đó mở `A2/A2_Server.ipynb` và chạy từ trên xuống; đổi `DATASET = 'magicbrush'` cho phần mở rộng. Chi tiết và cách tạo lại bundle: [docs/SERVER.md](docs/SERVER.md).
 
 ## Thiết kế thí nghiệm
 

@@ -2,9 +2,11 @@
 """Tải thư mục `server_bundle` (Google Drive, share bằng link) về server và giải nén cho A2.
 
 Thư mục share gồm:
-    ip2p_data.tar          dataset đã chia train/validation/test (prepare_data.py, seed 42)
-    hf_home.tar            cache Hugging Face: timbrooks/instruct-pix2pix + openai/clip-vit-base-patch32
-    bundle_manifest.json   kích thước + sha256 của 2 file trên (kiểm tra tải đủ, không hỏng)
+    ip2p_data.tar            dataset đã chia train/validation/test (prepare_data.py, seed 42)
+    hf_home.tar              cache Hugging Face: timbrooks/instruct-pix2pix + openai/clip-vit-base-patch32
+    magicbrush_parquet.tar   (tuỳ chọn) MagicBrush đã thu gọn (prepare_magicbrush.py shrink); script tự
+                             dựng ~/datasets/magicbrush_data bằng `prepare_magicbrush.py build`
+    bundle_manifest.json     kích thước + sha256 của các file trên (kiểm tra tải đủ, không hỏng)
 Cách tạo lại bundle: xem A2/docs/SERVER.md.
 
 Cách dùng trên server (chạy từ bất kỳ đâu trong repo):
@@ -26,7 +28,8 @@ from pathlib import Path
 
 A2_DIR = Path(__file__).resolve().parent.parent
 MANIFEST = "bundle_manifest.json"
-BUNDLE_FILES = ["ip2p_data.tar", "hf_home.tar"]
+BUNDLE_FILES = ["ip2p_data.tar", "hf_home.tar"]          # bắt buộc
+OPTIONAL_FILES = ["magicbrush_parquet.tar"]              # có trong manifest thì tải và kiểm tra luôn
 HF_REPOS = ["timbrooks/instruct-pix2pix", "openai/clip-vit-base-patch32"]
 CLIP_REPO = "openai/clip-vit-base-patch32"
 
@@ -58,9 +61,11 @@ def sha256(path, chunk=1 << 24):
 
 def write_manifest(folder):
     entries = {}
-    for name in BUNDLE_FILES:
+    for name in BUNDLE_FILES + OPTIONAL_FILES:
         path = folder / name
         if not path.is_file():
+            if name in OPTIONAL_FILES:
+                continue
             sys.exit(f"Không thấy {path}")
         print(f"[hash] {name}")
         entries[name] = {"size": path.stat().st_size, "sha256": sha256(path)}
@@ -72,7 +77,7 @@ def write_manifest(folder):
 def find_bundle_files(folder):
     """gdown có thể tạo thêm thư mục con theo tên thư mục Drive, nên tìm đệ quy."""
     found = {}
-    for name in BUNDLE_FILES + [MANIFEST]:
+    for name in BUNDLE_FILES + OPTIONAL_FILES + [MANIFEST]:
         hits = sorted(folder.rglob(name)) if folder.exists() else []
         if hits:
             found[name] = hits[0]
@@ -80,10 +85,13 @@ def find_bundle_files(folder):
 
 
 def bad_files(found, manifest, skip_hash=False):
-    """Tên các file thiếu hoặc sai kích thước / sha256 so với manifest."""
+    """Tên các file thiếu hoặc sai kích thước / sha256 so với manifest (mọi file manifest liệt kê)."""
+    missing = [n for n in BUNDLE_FILES if n not in manifest]
+    if missing:
+        sys.exit(f"{MANIFEST} thiếu mục bắt buộc {missing}: bundle trên Drive chưa đúng.")
     bad = []
-    for name in BUNDLE_FILES:
-        path, expect = found.get(name), manifest[name]
+    for name, expect in manifest.items():
+        path = found.get(name)
         if path is None:
             bad.append(name)
         elif path.stat().st_size != expect["size"]:
@@ -108,8 +116,8 @@ def redownload_hint(names, folder):
 
 def check_disk(root, manifest, already, delete_tars):
     """Cần chỗ cho phần còn phải tải + phần giải nén (tar không nén nên xấp xỉ bằng kích thước tar)."""
-    total = sum(manifest[n]["size"] for n in BUNDLE_FILES)
-    to_download = sum(manifest[n]["size"] for n in BUNDLE_FILES if n not in already)
+    total = sum(e["size"] for e in manifest.values())
+    to_download = sum(e["size"] for n, e in manifest.items() if n not in already)
     need = to_download + total if not delete_tars else max(to_download, total)
     probe = root
     while not probe.exists():
@@ -122,9 +130,9 @@ def check_disk(root, manifest, already, delete_tars):
 
 def download(url, folder, skip_hash=False):
     found = find_bundle_files(folder)
-    if MANIFEST in found and set(BUNDLE_FILES) <= set(found):
+    if MANIFEST in found:
         manifest = json.loads(found[MANIFEST].read_text(encoding="utf-8"))
-        if not bad_files(found, manifest, skip_hash):
+        if set(manifest) <= set(found) and not bad_files(found, manifest, skip_hash):
             print(f"[skip] Đã có đủ file đúng manifest trong {folder}")
             return found
     try:
@@ -188,6 +196,29 @@ def check_split(split_manifest):
     print(f"[ok] Split seed {m['seed']}, không rò rỉ ảnh nguồn: {m['counts']}")
 
 
+def build_magicbrush(tar_path, datasets_dir):
+    """Giải nén parquet MagicBrush đã thu gọn rồi dựng DatasetDict giống ip2p_data (cần `datasets`)."""
+    parquet_dir, data_dir = datasets_dir / "magicbrush_parquet", datasets_dir / "magicbrush_data"
+    extract(tar_path, datasets_dir, parquet_dir)
+    if not (data_dir / "split_manifest.json").exists():
+        if data_dir.exists():
+            shutil.rmtree(data_dir)  # lần dựng trước bị ngắt giữa chừng
+        try:
+            import prepare_magicbrush
+        except ImportError:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import prepare_magicbrush
+        try:
+            print(f"[build] {parquet_dir} -> {data_dir}")
+            prepare_magicbrush.build(parquet_dir, data_dir)
+        except ImportError as exc:
+            print(f"[warn] Chưa dựng được MagicBrush ({exc}). Cài requirements.txt rồi chạy:\n"
+                  f"  python {Path(__file__).resolve().parent / 'prepare_magicbrush.py'} build "
+                  f"--parquet {parquet_dir} --output {data_dir}")
+            return
+    check_split(data_dir / "split_manifest.json")
+
+
 def check_offline_cache(hf_home):
     os.environ["HF_HOME"] = str(hf_home)
     os.environ["HF_HUB_OFFLINE"] = "1"
@@ -242,8 +273,11 @@ def main(argv=None):
     files = download(args.url, dl, args.skip_hash)
     extract(files["ip2p_data.tar"], datasets_dir, data_dir)
     extract(files["hf_home.tar"], root, hf_home)
-
     check_split(data_dir / "split_manifest.json")
+
+    if "magicbrush_parquet.tar" in files:
+        build_magicbrush(files["magicbrush_parquet.tar"], datasets_dir)
+
     paths = check_offline_cache(hf_home)
     check_torch_for_clip(paths.get(CLIP_REPO))
 

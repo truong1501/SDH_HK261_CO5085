@@ -10,7 +10,8 @@ Thư mục `Exercises/server_bundle/` (share *Anyone with the link*, Viewer):
 |---|---|---|
 | `ip2p_data.tar` | `fusing/instructpix2pix-1000-samples`, chia 800/100/100 theo ảnh gốc bằng `prepare_data.py` (seed 42) | 0,42 GB |
 | `hf_home.tar` | Cache Hugging Face: `timbrooks/instruct-pix2pix` (một bản `.safetensors` fp32 cho mỗi thành phần: unet, vae, text_encoder, safety_checker, cùng tokenizer, scheduler, feature_extractor) và `openai/clip-vit-base-patch32` (chỉ có `pytorch_model.bin`) | 6,1 GB |
-| `bundle_manifest.json` | Kích thước và sha256 của hai file trên | |
+| `magicbrush_parquet.tar` | MagicBrush (`osunlp/MagicBrush`, CC BY 4.0) đã thu gọn: bỏ mask, ảnh cạnh dài 512 px JPEG chất lượng 95, split chính thức 8.807/528/1.053 | xem manifest |
+| `bundle_manifest.json` | Kích thước và sha256 của các file trên | |
 
 ## 2. Tải và giải nén
 
@@ -21,7 +22,7 @@ pip install gdown
 python A2/instructpix2pix/fetch_server_bundle.py --url "<link thư mục server_bundle>"
 ```
 
-Script tải về `~/a2_bundle`, so kích thước và sha256 với manifest, giải nén vào `~/datasets/ip2p_data` và `~/hf_home`, rồi kiểm tra:
+Script tải về `~/a2_bundle`, so kích thước và sha256 với manifest, giải nén vào `~/datasets/ip2p_data` và `~/hf_home`. Nếu bundle có `magicbrush_parquet.tar`, script giải nén nó rồi dựng `~/datasets/magicbrush_data` (cùng định dạng với `ip2p_data`) bằng `prepare_magicbrush.py build`; bước này cần `datasets` nên hãy cài `requirements.txt` trước, nếu chưa có thì script in lệnh để chạy tay. Sau đó script kiểm tra:
 - split không có ảnh gốc nào nằm ở hai split;
 - cache offline có đủ hai repo;
 - torch nằm trong khoảng **2.6 ≤ torch < 2.15**: dưới 2.6 thì Transformers 4.57 không nạp CLIP dạng `.bin`, từ 2.15 thì `diffusers==0.35.1` không import được.
@@ -55,4 +56,5 @@ Trên máy có mạng Hugging Face:
    ```
    `*/*.safetensors` bỏ file gốc 7,7 GB ở thư mục gốc repo, `ignore_patterns` bỏ các bản fp16 trùng.
 3. `tar -cf ip2p_data.tar ip2p_data` và `tar -cf hf_home.tar hf_home`, chép vào thư mục bundle.
+3b. MagicBrush (tuỳ chọn): tải `osunlp/MagicBrush` (`snapshot_download(..., repo_type='dataset')`, khoảng 30 GB), chạy `python prepare_magicbrush.py shrink --raw <thư mục tải> --output magicbrush_parquet` (chỉ cần pyarrow và Pillow), rồi `tar -cf magicbrush_parquet.tar magicbrush_parquet`.
 4. `python fetch_server_bundle.py --write-manifest <thư mục bundle>` để sinh `bundle_manifest.json`.
