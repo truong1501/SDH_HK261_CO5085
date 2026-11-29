@@ -227,12 +227,17 @@ def check_offline_cache(hf_home):
     except ImportError:
         print("[warn] Chưa cài huggingface_hub; bỏ qua kiểm tra cache (cài requirements.txt rồi chạy lại).")
         return {}
+    # Truyền cache_dir tường minh: huggingface_hub chỉ đọc HF_HOME lúc được import, mà `datasets`
+    # (bước dựng MagicBrush) có thể đã import nó trước với HF_HOME mặc định.
+    cache_dir = hf_home / "hub"
     paths = {}
     for repo in HF_REPOS:
         try:
-            paths[repo] = Path(snapshot_download(repo, local_files_only=True))
+            paths[repo] = Path(snapshot_download(repo, local_files_only=True, cache_dir=str(cache_dir)))
         except Exception as exc:  # LocalEntryNotFoundError, v.v.
-            sys.exit(f"Cache không có {repo} ({type(exc).__name__}). Kiểm tra hf_home.tar trên Drive.")
+            found = sorted(p.name for p in cache_dir.glob("models--*")) if cache_dir.is_dir() else "không có thư mục"
+            sys.exit(f"Cache không có {repo} ({type(exc).__name__}) trong {cache_dir}: thấy {found}. "
+                     "Nếu thư mục trống, xoá nó rồi chạy lại để giải nén hf_home.tar.")
         print(f"[ok] Cache offline có {repo}: {paths[repo]}")
     return paths
 
@@ -265,6 +270,8 @@ def main(argv=None):
     dl = (args.download_dir or root / "a2_bundle").expanduser().resolve()
     datasets_dir, hf_home = root / "datasets", root / "hf_home"
     data_dir = datasets_dir / "ip2p_data"
+    # Đặt sớm, trước khi bất kỳ thư viện Hugging Face nào được import trong tiến trình này.
+    os.environ.update(HF_HOME=str(hf_home), HF_HUB_OFFLINE="1", HF_DATASETS_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
 
     existing = find_bundle_files(dl)
     if MANIFEST in existing:
