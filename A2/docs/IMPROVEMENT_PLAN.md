@@ -2,7 +2,7 @@
 
 ## Ưu tiên và kết quả đã có
 
-Ưu tiên GPU cho A1 trước hạn 09/11/2026. A2.2 theo lịch repo là 16/11/2026. Chưa chạy lượt train 512 mới trên server; [A2_JupyterHub_Probe.ipynb](A2_JupyterHub_Probe.ipynb) chỉ chạy thử suy luận, không thay thế fine-tune.
+Ưu tiên GPU cho A1 trước hạn 09/11/2026. A2.2 theo lịch repo là 16/11/2026. Chưa chạy lượt train 512 mới trên server; [A2_JupyterHub_Probe.ipynb](../A2_JupyterHub_Probe.ipynb) chỉ chạy thử suy luận, không thay thế fine-tune.
 
 Baseline ip2p_v1 đã train 2.000 steps trên 800 ảnh ở 256×256. Test 100 ảnh cho CLIP giảm 0,847809 → 0,843074; MAE giảm 0,166292 → 0,156616. Trên 94 ảnh không bị safety checker đánh dấu ở cả hai, cả hai proxy trung bình kém đi. Không dùng việc train lâu hơn như mặc định sẽ tốt hơn.
 

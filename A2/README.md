@@ -2,9 +2,21 @@
 
 > A2.1 đã nộp DeepLabv3/Pascal VOC. Nhóm hiện chọn InstructPix2Pix theo yêu cầu của thành viên; chưa có xác nhận giảng viên đồng ý đổi đề tài. Nhóm sẽ trao đổi với giảng viên.
 
+## Cấu trúc thư mục
+
+| Đường dẫn | Dùng để |
+|---|---|
+| **`A2_Colab_InstructPix2Pix.ipynb`** | **Notebook chính** trên Colab A100: dữ liệu → train → validation → test → demo |
+| `A2_JupyterHub_Probe.ipynb` | Chạy trên server JupyterHub: probe suy luận 512×512 |
+| `instructpix2pix/` | Code: `prepare_data.py`, `train_instruct_pix2pix.py`, `compare.py`, `fetch_server_bundle.py` (tải bundle từ Drive bằng gdown cho server), tests |
+| `REPORT.md`, `report_assets/` | Báo cáo kết quả và số liệu/ảnh nhỏ được commit |
+| `docs/` | `A2.1_Plan.md`, `SERVER.md`, `IMPROVEMENT_PLAN.md` |
+| `figures/`, `papers/` | Hình trích từ paper, PDF paper (PDF không commit) |
+| `runs/` | Checkpoint, log, output đánh giá (gitignore, chỉ nằm trên Drive) |
+
 ## Kết quả đã chạy
 
-Run ip2p_v1 đã hoàn tất train 2.000 steps, validation và test 100 ảnh. Xem [báo cáo Markdown](REPORT.md), [bằng chứng nhỏ để commit](report_assets/) và [chuyển sang server](SERVER.md). Fine-tune chưa cải thiện đồng đều trên test; xem phân tích safety checker trong báo cáo.
+Run ip2p_v1 đã hoàn tất train 2.000 steps, validation và test 100 ảnh. Xem [báo cáo Markdown](REPORT.md), [bằng chứng nhỏ để commit](report_assets/) và [chuyển sang server](docs/SERVER.md). Fine-tune chưa cải thiện đồng đều trên test; xem phân tích safety checker trong báo cáo.
 
 ## Chạy trên Colab A100
 
@@ -38,7 +50,7 @@ Tim Brooks, Aleksander Holynski, Alexei A. Efros. **InstructPix2Pix: Learning to
 
 ## Mã trước đây
 
-Hướng DiT/CelebA được giữ tại [README_DiT_previous.md](README_DiT_previous.md) và notebook DiT cũ. Các script `A2/train.py`, `sample.py`, `evaluate.py` thuộc hướng DiT; notebook InstructPix2Pix dùng riêng thư mục `instructpix2pix/`.
+Hướng DiT/CelebA trước đây đã bị xóa khỏi repo vì không dùng cho InstructPix2Pix; nếu cần xem lại, code nằm ở commit `fb189dd` (thư mục `A2/`).
 
 ## Kiểm chứng cục bộ (07/11/2026)
 
@@ -58,4 +70,4 @@ OpenAI Codex hỗ trợ lựa chọn phương án, chỉnh script upstream, chu�
 
 ## Lượt cải tiến sau baseline
 
-Ưu tiên hoàn tất A1 trước. A2 chỉ probe ngắn tại [A2_JupyterHub_Probe.ipynb](A2_JupyterHub_Probe.ipynb); [kế hoạch cải tiến](IMPROVEMENT_PLAN.md) tách rõ probe, dữ liệu mới và fine-tune sau. Chưa có kết quả hoặc loader dữ liệu mới.
+Ưu tiên hoàn tất A1 trước. A2 chỉ probe ngắn tại [A2_JupyterHub_Probe.ipynb](A2_JupyterHub_Probe.ipynb); [kế hoạch cải tiến](docs/IMPROVEMENT_PLAN.md) tách rõ probe, dữ liệu mới và fine-tune sau. Chưa có kết quả hoặc loader dữ liệu mới.

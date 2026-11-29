@@ -1,6 +1,39 @@
 # A2 trên server
 
-Run `ip2p_v1` đã hoàn tất 2.000 optimizer steps, validation và test 100 ảnh. Xem [REPORT.md](REPORT.md); không cần train lại để có kết quả báo cáo này.
+Run `ip2p_v1` đã hoàn tất 2.000 optimizer steps, validation và test 100 ảnh. Xem [REPORT.md](../REPORT.md); không cần train lại để có kết quả báo cáo này.
+
+
+## 0. Cách nhanh: tải bundle từ Google Drive bằng gdown
+
+Server không vào được Hugging Face nhưng cài được gói từ PyPI. Mọi thứ cần để đánh giá đã được đóng gói sẵn trong thư mục Drive `Exercises/server_bundle/` (share *Anyone with the link*, Viewer):
+
+| File | Nội dung | Kích thước |
+|---|---|---|
+| `ip2p_data.tar` | `fusing/instructpix2pix-1000-samples` đã chia 800/100/100 bằng `prepare_data.py` (seed 42) | 0,42 GB |
+| `hf_home.tar` | Cache Hugging Face: `timbrooks/instruct-pix2pix` (một bản `.safetensors` fp32 cho mỗi thành phần) và `openai/clip-vit-base-patch32` | 6,1 GB |
+| `unet_ckpt2000.tar` | U-Net fine-tune `runs/ip2p_v1/checkpoint-2000/unet` | 3,4 GB |
+| `original_split_manifest.json` | Manifest split gốc của run ip2p_v1 | |
+| `bundle_manifest.json` | Kích thước và sha256 của 4 file trên | |
+
+Trên server, trong repo đã clone:
+
+```bash
+pip install gdown
+python A2/instructpix2pix/fetch_server_bundle.py --url "<link thư mục server_bundle>"
+export HF_HOME=~/hf_home HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+```
+
+Script tải về `~/a2_bundle`, so kích thước và sha256 với `bundle_manifest.json`, rồi giải nén vào `~/datasets/ip2p_data` (kèm tên `ip2p_probe` cho notebook probe), `~/hf_home` và `A2/runs/ip2p_v1/checkpoint-2000/unet`. Cuối cùng nó kiểm tra split khớp run gốc, cache offline có đủ hai repo, và torch ≥ 2.6 (CLIP chỉ có `pytorch_model.bin`, Transformers 4.57 không nạp `.bin` với torch cũ hơn). Cần khoảng 20 GB trống; thêm `--delete-tars` để xóa file tải về sau khi giải nén.
+
+**Khi gdown báo lỗi quota** ("Too many users have viewed or downloaded this file"): script xóa file hỏng và in hướng dẫn. Tải lại riêng từng file bằng `gdown --fuzzy "<link file>" -O ~/a2_bundle/`, rồi chạy lại script; file đã đúng manifest được bỏ qua.
+
+**Tạo lại bundle khi cần** (ví dụ sau khi có checkpoint mới), trên máy có mạng Hugging Face:
+1. `python prepare_data.py --output ip2p_data` với `datasets==3.6.0`; đối chiếu `split_manifest.json` với `runs/ip2p_v1/split_manifest.json`.
+2. `snapshot_download('timbrooks/instruct-pix2pix', cache_dir='hf_home/hub', allow_patterns=['*.json', '*.txt', '*/*.safetensors'], ignore_patterns=['*fp16*'])` (bỏ file gốc 7,7 GB và các bản `.bin`/fp16), và `snapshot_download('openai/clip-vit-base-patch32', cache_dir='hf_home/hub', allow_patterns=['*.json', '*.txt', '*.safetensors', '*.bin'])`.
+3. `tar -cf ip2p_data.tar ip2p_data`, `tar -cf hf_home.tar hf_home`, `tar -cf unet_ckpt2000.tar -C runs/ip2p_v1 checkpoint-2000/unet`; chép `runs/ip2p_v1/split_manifest.json` thành `original_split_manifest.json`.
+4. `python fetch_server_bundle.py --write-manifest <thư mục bundle>` để sinh `bundle_manifest.json`.
+
+Các mục dưới mô tả cách làm thủ công.
 
 ## 1. Git mang gì sang server?
 
