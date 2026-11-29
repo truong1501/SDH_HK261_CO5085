@@ -384,6 +384,16 @@ def parse_args():
         default=None,
         help=("Max number of checkpoints to store."),
     )
+    # Local change: lightweight U-Net snapshots for checkpoint selection on validation.
+    parser.add_argument(
+        "--snapshot_steps",
+        type=str,
+        default=None,
+        help=(
+            "Comma-separated optimizer steps (e.g. '500,1000,2000') at which to save only the U-Net weights in bf16"
+            " to `<output_dir>/snapshots/step-<N>/unet`. Never pruned by `--checkpoints_total_limit`."
+        ),
+    )
     parser.add_argument(
         "--resume_from_checkpoint",
         type=str,
@@ -411,6 +421,36 @@ def parse_args():
         args.non_ema_revision = args.revision
 
     return args
+
+
+def parse_snapshot_steps(value):
+    """'500,1000,2000' -> {500, 1000, 2000}; None/'' -> empty set."""
+    if not value:
+        return set()
+    steps = {int(part) for part in str(value).split(",") if part.strip()}
+    if any(step <= 0 for step in steps):
+        raise ValueError(f"snapshot steps must be positive: {value}")
+    return steps
+
+
+def save_unet_snapshot(unet, output_dir, step):
+    """Local change: save only the U-Net (bf16 safetensors + config), loadable with
+    UNet2DConditionModel.from_pretrained(<snapshot dir>, subfolder="unet")."""
+    from safetensors.torch import save_file
+
+    target = Path(output_dir) / "snapshots" / f"step-{step}" / "unet"
+    if (target / "diffusion_pytorch_model.safetensors").exists():
+        return target
+    tmp = target.with_name("unet.tmp")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    tmp.mkdir(parents=True)
+    state = {k: v.detach().to("cpu", torch.bfloat16).contiguous() for k, v in unet.state_dict().items()}
+    save_file(state, str(tmp / "diffusion_pytorch_model.safetensors"))
+    unet.save_config(str(tmp))
+    tmp.rename(target)  # atomic: a crash never leaves a half-written snapshot named `unet`
+    logger.info(f"Saved U-Net snapshot to {target}")
+    return target
 
 
 def convert_to_np(image, resolution):
@@ -829,6 +869,7 @@ def main():
     logger.info(f"  Gradient Accumulation steps = {args.gradient_accumulation_steps}")
     logger.info(f"  Total optimization steps = {args.max_train_steps}")
     global_step = 0
+    snapshot_steps = parse_snapshot_steps(args.snapshot_steps)
     first_epoch = 0
 
     # Potentially load in the weights and states from a previous save
@@ -977,6 +1018,9 @@ def main():
                         save_path = os.path.join(args.output_dir, f"checkpoint-{global_step}")
                         accelerator.save_state(save_path)
                         logger.info(f"Saved state to {save_path}")
+
+                if global_step in snapshot_steps and accelerator.is_main_process:
+                    save_unet_snapshot(unwrap_model(unet), args.output_dir, global_step)
 
             logs = {"step_loss": loss.detach().item(), "lr": lr_scheduler.get_last_lr()[0]}
             progress_bar.set_postfix(**logs)

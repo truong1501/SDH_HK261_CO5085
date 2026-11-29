@@ -7,6 +7,28 @@ from pathlib import Path
 
 
 CLIP_ID = "openai/clip-vit-base-patch32"
+METRICS = ["clip_target_similarity", "clip_input_similarity", "clip_direction_similarity", "paired_mae", "seconds"]
+
+
+def clip_scores(pred, target, source, eps=1e-6):
+    """Three CLIP image-embedding scores (1-D tensors in, floats out).
+
+    target similarity    cos(E(pred), E(target))                  closeness to the one reference edit
+    input similarity     cos(E(pred), E(source))                  how much of the input is kept (paper Fig. 8, y-axis)
+    direction similarity cos(E(pred)-E(source), E(target)-E(source))
+        Paper Fig. 8 uses a caption-to-caption text direction; this dataset has no captions, so the reference
+        edit's image direction stands in for it. NaN when the prediction or the target barely moves.
+    """
+    import torch
+    cos = torch.nn.functional.cosine_similarity
+    target_sim = cos(pred, target, dim=0).item()
+    input_sim = cos(pred, source, dim=0).item()
+    d_pred, d_ref = pred - source, target - source
+    if d_pred.norm() < eps or d_ref.norm() < eps:
+        direction = float("nan")
+    else:
+        direction = cos(d_pred, d_ref, dim=0).item()
+    return target_sim, input_sim, direction
 
 
 def build_parser():
@@ -85,9 +107,9 @@ def evaluate(args, models=None, dataset=None, verbose=True):
             seconds = time.perf_counter()-start
             prediction = result.images[0]
             flagged = bool(result.nsfw_content_detected[0]) if result.nsfw_content_detected is not None else False
-            pixels = processor(images=[prediction, target], return_tensors="pt").to("cuda")
-            features = clip.get_image_features(**pixels)
-            similarity = torch.nn.functional.cosine_similarity(features[:1], features[1:]).item()
+            pixels = processor(images=[prediction, target, source], return_tensors="pt").to("cuda")
+            pred_f, target_f, source_f = clip.get_image_features(**pixels).float()
+            similarity, input_sim, direction = clip_scores(pred_f, target_f, source_f)
             mae = float(np.abs(np.asarray(prediction, dtype=np.float32)-np.asarray(target, dtype=np.float32)).mean()/255)
             panel = Image.new("RGB", (3*args.resolution, args.resolution))
             for col, image in enumerate([source, target, prediction]):
@@ -95,16 +117,16 @@ def evaluate(args, models=None, dataset=None, verbose=True):
             panel.save(output/f"{i:04d}_input_target_prediction.png")
             prediction.save(output/f"{i:04d}_prediction.png")
             rows.append(dict(index=i, prompt=row["edit_prompt"], clip_target_similarity=similarity,
+                             clip_input_similarity=input_sim, clip_direction_similarity=direction,
                              paired_mae=mae, seconds=seconds, safety_flagged=flagged))
     with (output/"metrics.csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
         writer.writeheader(); writer.writerows(rows)
-    summary = dict(config=vars(args), count=len(rows),
-                   mean_clip_target_similarity=sum(r["clip_target_similarity"] for r in rows)/len(rows),
-                   mean_paired_mae=sum(r["paired_mae"] for r in rows)/len(rows),
-                   mean_seconds=sum(r["seconds"] for r in rows)/len(rows),
-                   safety_flagged=sum(r["safety_flagged"] for r in rows),
+    summary = dict(config=vars(args), count=len(rows), safety_flagged=sum(r["safety_flagged"] for r in rows),
                    note="Reference similarity proxies; not instruction-following accuracy. Pretrained training overlap is possible.")
+    for key in METRICS:
+        values = [r[key] for r in rows if r[key] == r[key]]  # bỏ NaN (direction khi ảnh gần như không đổi)
+        summary[f"mean_{key}"] = sum(values)/len(values) if values else float("nan")
     (output/"summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     if verbose:
         print(json.dumps(summary, indent=2))

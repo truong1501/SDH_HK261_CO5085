@@ -2,11 +2,9 @@
 """Tải thư mục `server_bundle` (Google Drive, share bằng link) về server và giải nén cho A2.
 
 Thư mục share gồm:
-    ip2p_data.tar                 dataset đã chia train/validation/test (prepare_data.py, seed 42)
-    hf_home.tar                   cache Hugging Face: timbrooks/instruct-pix2pix + openai/clip-vit-base-patch32
-    unet_ckpt2000.tar             U-Net fine-tune: checkpoint-2000/unet của run ip2p_v1
-    original_split_manifest.json  manifest gốc của run ip2p_v1 để đối chiếu split
-    bundle_manifest.json          kích thước + sha256 của 4 file trên (kiểm tra tải đủ, không hỏng)
+    ip2p_data.tar          dataset đã chia train/validation/test (prepare_data.py, seed 42)
+    hf_home.tar            cache Hugging Face: timbrooks/instruct-pix2pix + openai/clip-vit-base-patch32
+    bundle_manifest.json   kích thước + sha256 của 2 file trên (kiểm tra tải đủ, không hỏng)
 Cách tạo lại bundle: xem A2/docs/SERVER.md.
 
 Cách dùng trên server (chạy từ bất kỳ đâu trong repo):
@@ -28,7 +26,7 @@ from pathlib import Path
 
 A2_DIR = Path(__file__).resolve().parent.parent
 MANIFEST = "bundle_manifest.json"
-BUNDLE_FILES = ["ip2p_data.tar", "hf_home.tar", "unet_ckpt2000.tar", "original_split_manifest.json"]
+BUNDLE_FILES = ["ip2p_data.tar", "hf_home.tar"]
 HF_REPOS = ["timbrooks/instruct-pix2pix", "openai/clip-vit-base-patch32"]
 CLIP_REPO = "openai/clip-vit-base-patch32"
 
@@ -177,14 +175,17 @@ def extract(tar_path, dest, marker):
         sys.exit(f"Giải nén {tar_path.name} xong nhưng không thấy {marker}")
 
 
-def check_split(new_manifest, original_manifest):
-    new = json.loads(new_manifest.read_text(encoding="utf-8"))
-    old = json.loads(original_manifest.read_text(encoding="utf-8"))
-    keys = ["seed", "indices", "source_image_hashes"]
-    diff = [k for k in keys if new.get(k) != old.get(k)]
-    if diff:
-        sys.exit(f"Split KHÔNG khớp run ip2p_v1 ở: {diff}. Không so sánh kết quả với báo cáo cũ.")
-    print(f"[ok] Split khớp run ip2p_v1: {new.get('counts')}")
+def check_split(split_manifest):
+    """Split do prepare_data.py tạo: không ảnh nguồn nào xuất hiện ở hai split (không rò rỉ)."""
+    m = json.loads(split_manifest.read_text(encoding="utf-8"))
+    hashes, groups = m["source_image_hashes"], {}
+    for name, ids in m["indices"].items():
+        groups[name] = {hashes[i] for i in ids}
+    names = list(groups)
+    leaks = [(a, b) for k, a in enumerate(names) for b in names[k + 1:] if groups[a] & groups[b]]
+    if leaks:
+        sys.exit(f"Split rò rỉ ảnh nguồn giữa {leaks}. Tạo lại ip2p_data bằng prepare_data.py.")
+    print(f"[ok] Split seed {m['seed']}, không rò rỉ ảnh nguồn: {m['counts']}")
 
 
 def check_offline_cache(hf_home):
@@ -218,7 +219,10 @@ def check_torch_for_clip(clip_snapshot):
     if version < (2, 6):
         sys.exit(f"torch {torch.__version__} < 2.6: Transformers 4.57 sẽ từ chối nạp CLIP dạng .bin. "
                  "Nâng torch (bản tương thích driver GPU) rồi chạy lại.")
-    print(f"[ok] torch {torch.__version__} nạp được CLIP dạng .bin")
+    if version >= (2, 15):
+        sys.exit(f"torch {torch.__version__} >= 2.15: diffusers 0.35.1 không import được "
+                 "(thiếu torch._dynamo.utils.NP_SUPPORTED_MODULES). Dùng torch 2.6–2.14.")
+    print(f"[ok] torch {torch.__version__}: nạp được CLIP dạng .bin và tương thích diffusers 0.35.1")
 
 
 def main(argv=None):
@@ -230,7 +234,6 @@ def main(argv=None):
     dl = (args.download_dir or root / "a2_bundle").expanduser().resolve()
     datasets_dir, hf_home = root / "datasets", root / "hf_home"
     data_dir = datasets_dir / "ip2p_data"
-    unet_dir = A2_DIR / "runs" / "ip2p_v1" / "checkpoint-2000" / "unet"
 
     existing = find_bundle_files(dl)
     if MANIFEST in existing:
@@ -239,18 +242,8 @@ def main(argv=None):
     files = download(args.url, dl, args.skip_hash)
     extract(files["ip2p_data.tar"], datasets_dir, data_dir)
     extract(files["hf_home.tar"], root, hf_home)
-    extract(files["unet_ckpt2000.tar"], unet_dir.parent.parent, unet_dir)
 
-    # A2_JupyterHub_Probe.ipynb đọc ~/datasets/ip2p_probe: trỏ tên đó về cùng dữ liệu.
-    probe = datasets_dir / "ip2p_probe"
-    if not probe.exists() and not probe.is_symlink():
-        try:
-            probe.symlink_to(data_dir.name)
-            print(f"[link] {probe} -> {data_dir.name}")
-        except OSError as exc:  # ví dụ Windows không có quyền tạo symlink
-            print(f"[warn] Không tạo được {probe} ({exc}); trong notebook probe hãy đặt DATA = {data_dir}")
-
-    check_split(data_dir / "split_manifest.json", files["original_split_manifest.json"])
+    check_split(data_dir / "split_manifest.json")
     paths = check_offline_cache(hf_home)
     check_torch_for_clip(paths.get(CLIP_REPO))
 
@@ -260,11 +253,7 @@ def main(argv=None):
 
     print("\nXong. Trước khi chạy code A2 (shell hoặc ~/.bashrc):")
     print(f'  export HF_HOME="{hf_home}" HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 TRANSFORMERS_OFFLINE=1')
-    print("Ví dụ đánh giá:")
-    print(f"  cd {A2_DIR / 'instructpix2pix'}")
-    print(f"  python compare.py --data {data_dir} --split validation --limit 20 --output ../runs/server_pretrained_val")
-    print(f"  python compare.py --data {data_dir} --split validation --limit 20 "
-          f"--unet ../runs/ip2p_v1/checkpoint-2000 --output ../runs/server_finetuned_val")
+    print(f"Sau đó mở {A2_DIR / 'A2_Server.ipynb'} (DATA = {data_dir}).")
 
 
 if __name__ == "__main__":
