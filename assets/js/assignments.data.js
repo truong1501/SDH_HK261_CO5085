@@ -6,13 +6,13 @@ window.ASSIGNMENT_PANELS = {
     code: "A2",
     label: "BÀI TẬP LỚN · CHỦ ĐỀ TỰ CHỌN",
     deadline: "02/11 · 16/11/2026",
-    title: "Chủ đề tự chọn & phân tích paper",
-    lead: "Xây dựng pipeline thị giác máy tính cho một chủ đề tự chọn, so sánh các phương pháp và phân tích một bài báo liên quan.",
+    title: "InstructPix2Pix: chỉnh sửa ảnh theo câu lệnh",
+    lead: "Fine-tune checkpoint InstructPix2Pix trên IP2P-1000 (cùng nguồn với paper) và MagicBrush (ảnh thật, lệnh do người viết), chọn mốc train trên validation, so sánh với pretrained trên test bằng phân tích theo cặp và phân tích paper gốc.",
     deliverables: {
       title: "Sản phẩm cần nộp",
       items: [
         "Pipeline và mã nguồn",
-        "So sánh phương pháp",
+        "So sánh pretrained và fine-tune",
         "Phân tích paper",
         "Báo cáo và video demo",
       ],
@@ -30,7 +30,7 @@ window.ASSIGNMENT_PANELS = {
         title: "Hoàn thiện bài tập lớn",
         topics: [
           "Pipeline",
-          "So sánh phương pháp",
+          "Pretrained vs fine-tune",
           "Phân tích paper",
           "Báo cáo",
           "Video demo",
@@ -38,8 +38,11 @@ window.ASSIGNMENT_PANELS = {
       },
     ],
     resources: [
-      ["A2.1 · Chủ đề", "Phân đoạn ngữ nghĩa, Pascal VOC 2012", "https://github.com/truong1501/SDH_HK261_CO5085/blob/main/A2/README.md"],
-      ["Paper", "DeepLabv3", "https://arxiv.org/abs/1706.05587"],
+      ["A2.1 · Kế hoạch", "Xem PDF", "reports/A2.1_Plan.pdf"],
+      ["A2.2 · Báo cáo", "Xem PDF", "reports/A2.2_Report.pdf"],
+      ["Mã nguồn", "A2/README.md", "https://github.com/truong1501/SDH_HK261_CO5085/blob/main/A2/README.md"],
+      ["Video demo", "Google Drive", "https://drive.google.com/drive/folders/1XC5rPfI-knL9KTuuWsE1Pk0rgLol5A2X?usp=drive_link"],
+      ["Paper", "InstructPix2Pix · CVPR 2023", "https://arxiv.org/abs/2211.09800"],
     ],
   },
 };

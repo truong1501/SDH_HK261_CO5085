@@ -19,11 +19,11 @@ Trang tổng hợp liên kết tới mã nguồn, báo cáo và các sản phẩ
 | --- | --- | --- | --- |
 | E1–E3 | Softmax, MLP, CNN; MSA và tokenization; LSTM/GRU | [Repository](https://github.com/truong1501/SDH_HK261_CO5085) | [Báo cáo E1–E3](reports/E1-E3.pdf) |
 | A1 | So sánh CNN và Transformer trên tập ảnh lớn | Sẽ cập nhật | Sẽ cập nhật |
-| A2 | Chỉnh sửa ảnh theo chỉ dẫn: InstructPix2Pix pretrained vs fine-tune (đổi từ DeepLabv3 sau A2.1; chờ giảng viên đồng ý) | [A2](A2/README.md) | [A2.1](A2/README.md) |
+| A2 | Chỉnh sửa ảnh theo câu lệnh: InstructPix2Pix pretrained vs fine-tune trên IP2P-1000 và MagicBrush | [A2](A2/README.md) | [A2.1](reports/A2.1_Plan.pdf) · [A2.2](reports/A2.2_Report.pdf) |
 
 - **E1–E3:** dùng một báo cáo PDF chung, cập nhật theo từng mốc.
 - **A1:** liên kết dataset, báo cáo và demo sẽ cập nhật tại đây.
-- **A2:** chủ đề, paper, dữ liệu và kế hoạch ở [A2/README.md](A2/README.md); báo cáo và video demo sẽ cập nhật tại đây.
+- **A2:** mã nguồn và hướng dẫn chạy ở [A2/README.md](A2/README.md); báo cáo [A2.1](reports/A2.1_Plan.pdf), [A2.2](reports/A2.2_Report.pdf); [video demo](https://drive.google.com/drive/folders/1XC5rPfI-knL9KTuuWsE1Pk0rgLol5A2X?usp=drive_link).
 
 ## Lịch nộp bài
 
@@ -42,6 +42,7 @@ Các mốc dưới đây thuộc năm **2026**. Hạn nộp lúc **23:59, giờ 
 - [Trang GitHub Pages](https://truong1501.github.io/SDH_HK261_CO5085/)
 - [Repository trang học phần](https://github.com/truong1501/SDH_HK261_CO5085)
 - [Link reports A1.1](https://truong1501.github.io/SDH_HK261_CO5085/reports/A1.1_Dataset-Protocol.pdf)
+- [Link reports A2.2](https://truong1501.github.io/SDH_HK261_CO5085/reports/A2.2_Report.pdf)
 
 ## Kết quả bài tập E1–E2
 

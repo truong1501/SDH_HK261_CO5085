@@ -17,7 +17,7 @@ reports/build/
 # Windows Explorer folder metadata
 [Dd]esktop.ini
 thumbs.db
-A2/papers/*.pdf
+A2/**/papers/*.pdf
 
 # A1: checkpoint và feature cache quá lớn cho git (log, metrics, confusion vẫn commit)
 A1/runs/**/*.pt

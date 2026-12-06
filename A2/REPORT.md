@@ -6,7 +6,7 @@
 - Thành viên: Nguyễn Xuân Trường (2570526), Trần Lê Hoàng Long (2570443).
 - Giảng viên: Lê Thành Sách, Nguyễn Quốc Minh.
 - Paper: Tim Brooks, Aleksander Holynski, Alexei A. Efros. *InstructPix2Pix: Learning to Follow Image Editing Instructions*, CVPR 2023.
-- Trạng thái chủ đề: A2.1 đã nộp DeepLabv3/Pascal VOC; nhóm chuyển sang InstructPix2Pix, chưa có xác nhận giảng viên đồng ý trong dữ liệu hiện có.
+- Trạng thái chủ đề: A2.1 đã nộp DeepLabv3/Pascal VOC; nhóm chuyển sang InstructPix2Pix và đã được giảng viên đồng ý. Báo cáo chính thức: [`reports/A2.2_Report.pdf`](../reports/A2.2_Report.pdf).
 
 ## 1. Bài toán và mục tiêu
 

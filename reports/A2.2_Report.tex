@@ -1,0 +1,789 @@
+% A2.2 final report. Compile with XeLaTeX (fontspec):
+%   latexmk -xelatex -outdir=build A2.2_Report.tex && cp build/A2.2_Report.pdf .
+% Figures: ../A2/figures/paper (from the paper) and ../A2/figures/report
+% (regenerate with: python A2/instructpix2pix/make_report_figures.py).
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{fontspec}
+\setmainfont{Times New Roman}
+
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage{hyperref}
+\usepackage{xurl}
+
+\hypersetup{colorlinks=true, linkcolor=black, urlcolor=blue, citecolor=blue}
+\graphicspath{{../A2/figures/paper/}{../A2/figures/report/}}
+\captionsetup{font=small, labelfont=bf}
+\setlist{itemsep=2pt, topsep=4pt}
+
+% Placeholders that still need the team's input are printed in red.
+\newcommand{\TODO}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\pos}[1]{\textcolor{green!45!black}{#1}}
+\newcommand{\IPP}{IP2P-1000}
+\newcommand{\MB}{MagicBrush}
+
+\title{\textbf{A2.2: Fine-Tuning InstructPix2Pix on Small Editing Datasets}\\[0.4em]
+\large When does continued training help an instruction-guided image editor?\\[0.4em]
+\normalsize Deep Learning and Applications in Computer Vision (CO5085), Semester 261 (2026--2027)}
+
+\author{
+Nguyễn Xuân Trường (2570526) \\
+Trần Lê Hoàng Long (2570443)
+}
+\date{Last updated: 06/12/2026}
+
+\begin{document}
+\maketitle
+
+\begin{center}
+\begin{tabular}{ll}
+\textbf{Instructors:} & Lê Thành Sách, Nguyễn Quốc Minh \\
+\textbf{Repository:} & \url{https://github.com/truong1501/SDH_HK261_CO5085} \\
+\textbf{Demo video:} & \href{https://drive.google.com/drive/folders/1XC5rPfI-knL9KTuuWsE1Pk0rgLol5A2X?usp=drive_link}{Google Drive folder} \\
+\end{tabular}
+\end{center}
+
+\begin{abstract}
+InstructPix2Pix edits an image according to a written instruction in a single diffusion
+pass. We ask a practical question: starting from the public checkpoint, does
+continued fine-tuning of the U-Net on a small dataset improve editing quality, and how
+does the answer depend on the number of training steps and on the data? We fine-tune on
+two datasets with an identical recipe: \IPP{} (800 training pairs drawn from the same
+synthetic corpus used to train the checkpoint) and \MB{} (8{,}807 human-written edits
+on real photographs). U-Net snapshots are saved at 13 points up to 20{,}000 steps,
+selected on validation, and the selected snapshot is evaluated once on the test set with
+paired bootstrap confidence intervals. On \IPP{}, no snapshot beats the pretrained model:
+the test difference in CLIP target similarity is $-0.005$ (95\% CI $[-0.020, 0.011]$),
+and training beyond about 6{,}000 steps (120 epochs) clearly overfits. On \MB{}, the
+selected snapshot (10{,}000 steps) improves every metric on all 1{,}053 official test
+edits, e.g.\ CLIP target similarity $+0.074$ (95\% CI $[0.067, 0.082]$) and direction
+similarity $+0.062$, and it dominates the pretrained model along the whole
+image-guidance trade-off curve. Our reading is that fine-tuning pays off only when the
+new data carries information the checkpoint has not already absorbed; data size mainly
+controls how quickly overfitting sets in.
+\end{abstract}
+
+\clearpage
+\tableofcontents
+\clearpage
+
+% =====================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Instruction-guided image editing takes an image and a short English instruction (``make
+it snowy'', ``add a giraffe in the field'') and returns an edited image that follows the
+instruction while leaving everything else unchanged. The task is a balance between two
+competing goals: change enough to satisfy the instruction, but no more than necessary.
+InstructPix2Pix~\cite{brooks2023} solves it with a conditional latent diffusion model
+trained on a large synthetic corpus, and the authors released the trained checkpoint.
+
+Re-training such a model from scratch is far beyond a course budget, so this project
+studies a smaller and more practical question: \emph{what does one gain, or lose, by
+fine-tuning the released checkpoint on a small dataset?} Concretely we address:
+
+\begin{enumerate}[label=\textbf{RQ\arabic*.}, leftmargin=*]
+\item Does fine-tuning the U-Net improve editing quality over the pretrained checkpoint
+under identical inference settings, and how does quality evolve with the number of
+training steps?
+\item Does the answer depend on whether the fine-tuning data comes from the same
+distribution as the original training data (\IPP{}) or from a different one (\MB{})?
+\item Do reference-based automatic metrics capture what changes, and how is the
+trade-off between following the instruction and preserving the input affected?
+\end{enumerate}
+
+\paragraph{Summary of findings.} On in-distribution data (\IPP{}) fine-tuning brings no
+measurable gain and overfits after roughly 6{,}000 steps. On real-photo data (\MB{}) it
+brings large and statistically clear gains on all four metrics and a better trade-off
+curve. A replicate run of each experiment shows that checkpoint screening on 20
+validation images is noisy, which explains an apparent but illusory validation gain on
+\IPP{}.
+
+% =====================================================================
+\section{Paper analysis: InstructPix2Pix}
+\label{sec:paper}
+
+\subsection{Synthetic training data}
+The key obstacle the authors faced was data: no large corpus of (input image,
+instruction, edited image) triples existed. They generated one from two pretrained
+models (Figure~\ref{fig:method}, left):
+\begin{enumerate}
+\item A GPT-3 model, fine-tuned on about 700 hand-written examples, takes an image
+caption and produces an edit instruction together with the caption after the edit.
+\item Stable Diffusion~\cite{rombach2022} with Prompt-to-Prompt~\cite{hertz2023}
+generates an image pair from the two captions. Sharing the cross-attention maps keeps
+the two images identical except where the captions differ.
+\item Each pair is sampled many times and filtered with CLIP-based metrics. The
+released corpus has 454{,}445 generated examples; after NSFW filtering a random-sample
+version keeps 451{,}990 and a CLIP-filtered version keeps 313{,}010~\cite{ip2prepo}.
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig02_method.png}
+\caption{InstructPix2Pix. Left: data generation with (a) GPT-3 writing instructions and
+edited captions, (b) Stable Diffusion with Prompt-to-Prompt producing image pairs, (c)
+the resulting training triples. Right: (d) the trained model edits a real image in one
+forward diffusion process. Source: Brooks et al.~\cite{brooks2023}, Fig.~2.}
+\label{fig:method}
+\end{figure}
+
+\subsection{Model}
+InstructPix2Pix is a latent diffusion model initialised from Stable Diffusion v1.5. The
+VAE encodes images to a $4\times32\times32$ latent at $256\times256$ resolution. The
+U-Net predicts the noise added to the latent of the edited image $z_t$; the latent of
+the input image $\mathcal{E}(c_I)$ is concatenated channel-wise, so the first
+convolution takes 8 channels instead of 4 (the 4 new input channels are initialised to
+zero). The instruction $c_T$ is encoded by the frozen CLIP text encoder and enters
+through cross-attention. Training minimises the standard denoising objective
+\begin{equation}
+\mathcal{L} = \mathbb{E}_{z, \epsilon\sim\mathcal{N}(0,I), t}\Big[\big\lVert \epsilon -
+\epsilon_\theta\big(z_t, t, \mathcal{E}(c_I), c_T\big)\big\rVert_2^2\Big].
+\end{equation}
+
+\subsection{Two-scale classifier-free guidance}
+During training, the image condition, the text condition, or both are dropped with
+probability 5\% each. At inference this enables classifier-free
+guidance~\cite{ho2021} with two separate scales:
+\begin{equation}
+\begin{aligned}
+\tilde\epsilon_\theta(z_t, c_I, c_T) ={}& \epsilon_\theta(z_t, \varnothing, \varnothing)
+ + s_I\big(\epsilon_\theta(z_t, c_I, \varnothing) - \epsilon_\theta(z_t, \varnothing, \varnothing)\big) \\
+ & + s_T\big(\epsilon_\theta(z_t, c_I, c_T) - \epsilon_\theta(z_t, c_I, \varnothing)\big).
+\end{aligned}
+\end{equation}
+A larger image guidance $s_I$ keeps the output closer to the input, a larger text
+guidance $s_T$ makes the edit stronger. The pair $(s_I, s_T)$ is therefore a direct
+control over the trade-off described in Section~\ref{sec:intro}; we exploit it in
+Section~\ref{sec:tradeoff}.
+
+\subsection{Evaluation in the paper and stated limitations}
+The paper compares qualitatively with SDEdit and Text2Live and quantitatively with a
+trade-off curve (Figure~\ref{fig:papertradeoff}): CLIP image similarity between input
+and output (consistency) against CLIP directional similarity, i.e.\ agreement between
+the change in image embeddings and the change in caption embeddings (edit quality). The
+authors note that quality is bounded by the synthetic data and by Stable Diffusion, that
+the model struggles with counting, spatial reasoning and viewpoint changes, and that one
+instruction admits many valid outputs. The last point matters for us: comparing the
+output with a single reference image can penalise a valid edit.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\linewidth]{fig08_tradeoff.png}
+\caption{Trade-off between consistency with the input (vertical) and edit direction
+(horizontal) as image guidance varies. Up and to the right is better. Source: Brooks et
+al.~\cite{brooks2023}, Fig.~8.}
+\label{fig:papertradeoff}
+\end{figure}
+
+% =====================================================================
+\section{Data}
+\label{sec:data}
+
+\begin{table}[H]
+\centering
+\caption{Datasets. \IPP{} is split by us (grouped by source-image hash, seed 42);
+\MB{} keeps its official split, which is grouped by COCO image.}
+\label{tab:data}
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{5.6cm}>{\raggedright\arraybackslash}p{5.8cm}}
+\toprule
+& \IPP{} (main study) & \MB{} (extension) \\
+\midrule
+Source & \texttt{fusing/instructpix2pix-} \texttt{1000-samples}~\cite{fusing} &
+\texttt{osunlp/MagicBrush}~\cite{magicbrush}, CC BY 4.0 \\
+Images & Synthetic (Stable Diffusion + Prompt-to-Prompt) & Real photographs (MS-COCO),
+edited by crowd workers with DALL-E 2 inpainting \\
+Instructions & Generated by fine-tuned GPT-3 & Written by humans, multi-turn sessions \\
+Train / val / test & 800 / 100 / 100 & 8{,}807 / 528 / 1{,}053 edit turns \\
+Used for selection & 20 (screening), 100 (full validation) & 20 (screening), 100 of
+528 (fixed shuffle, seed 42) \\
+Used for test & all 100 & all 1{,}053 (official test split) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Provenance of \IPP{} and overlap with the checkpoint's training data.} The
+dataset card states only that it was built with the code of
+\texttt{sayakpaul/instruct-pix2pix-dataset}~\cite{sayakpaulrepo}. That repository
+downloads the authors' \texttt{clip-filtered-dataset} and subsamples 1{,}000 examples
+(\texttt{make\_dataset.py --num\_samples\_to\_use 1000}). \IPP{} is therefore a subset of
+the corpus produced for the paper. The released model card does not state which version
+of the corpus was used to train the checkpoint, so we cannot confirm that our specific
+test pairs were seen during pretraining, but they certainly come from the \emph{same
+generator, instruction model and filtering}. Results on \IPP{} measure how fine-tuning
+changes the model within its own training distribution, not generalisation to new data.
+This is the main reason we added \MB{}.
+
+\paragraph{Splitting and preprocessing.} One source image can appear with several
+instructions, so \IPP{} is split by SHA-256 hash of the decoded source image (80/10/10,
+seed 42), which prevents the same image from appearing in two splits; the hash only
+catches exact duplicates. \MB{} keeps its official split. Input and target are resized
+together to $256\times256$ with a centre crop so that they stay pixel-aligned. We do not
+use random horizontal flips, because instructions may refer to left and right.
+
+% =====================================================================
+\section{Method}
+\label{sec:method}
+
+\subsection{Pipeline}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=2pt, minimum height=8mm, inner sep=4pt, align=center, font=\small},
+  io/.style={font=\small, align=center},
+  arr/.style={-{Stealth[length=2.5mm]}}]
+\node[io] (src) {Input image};
+\node[box, right=8mm of src] (vae) {VAE encoder\\(frozen)};
+\node[io, right=8mm of vae] (zs) {Input latent};
+\node[io, below=10mm of src, xshift=14mm] (zt) {Noisy target latent\\(timestep $t$)};
+\node[box, right=56mm of zt, yshift=8mm] (cat) {Concat\\8 channels};
+\node[box, right=8mm of cat, fill=blue!8] (unet) {U-Net\\(trained)};
+\node[io, right=8mm of unet] (eps) {Predicted\\noise};
+\node[io, below=22mm of src] (txt) {Instruction};
+\node[box, right=8mm of txt] (clip) {CLIP text encoder (frozen)};
+\draw[arr] (src) -- (vae);
+\draw[arr] (vae) -- (zs);
+\draw[arr] (zs) -| (cat);
+\draw[arr] (zt) -| (cat);
+\draw[arr] (cat) -- (unet);
+\draw[arr] (unet) -- (eps);
+\draw[arr] (clip) -| node[pos=0.75, right, font=\footnotesize] {cross-attention} (unet);
+\draw[arr] (txt) -- (clip);
+\end{tikzpicture}
+\caption{Training data flow. Only the U-Net is updated; the learned 8-channel input
+convolution of the checkpoint is kept, not re-initialised.}
+\end{figure}
+
+The training script is the Diffusers v0.35.1 example~\cite{diffusers} (Apache-2.0) with
+three local changes: keep the pretrained 8-channel U-Net, read pre-split
+\texttt{DatasetDict}s and feed only the train split to the optimiser, and save a
+U-Net-only bf16 snapshot at chosen steps. Data preparation
+(\texttt{prepare\_data.py} and \texttt{prepare\_magicbrush.py}), evaluation
+(\texttt{compare.py}) and the server notebook (\texttt{A2\_Server.ipynb}) were written
+by the team. Ten CPU unit tests cover the leakage-free split, the 8-channel input,
+snapshot save/load and the CLIP scores.
+
+\subsection{Training configuration and experiment matrix}
+
+\begin{table}[H]
+\centering
+\caption{Fine-tuning hyperparameters (identical for both datasets and all runs).}
+\label{tab:hparams}
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{5.4cm}}
+\toprule
+Parameter & Value & Reason \\
+\midrule
+Initial checkpoint & \texttt{timbrooks/} \texttt{instruct-pix2pix} & Public weights of the paper \\
+Trainable part & U-Net only (VAE, text encoder frozen) & As in the paper \\
+Resolution & $256\times256$, centre crop & Training resolution of the paper \\
+Batch & 4 $\times$ 4 accumulation = 16 & Fits memory, stable gradients \\
+Optimiser & AdamW, LR $10^{-5}$ constant, no warm-up & Small LR to avoid destroying the
+pretrained weights \\
+Conditioning dropout & 0.05 & Keeps two-scale guidance usable (same as paper) \\
+Precision & bf16, gradient checkpointing & Memory and speed \\
+Seed & 42 & \\
+Snapshots & 250, 500, 1k, 2k, 3k, 4k, 6k, 8k, 10k, 12k, 15k, 18k, 20k & Curve over
+training length instead of a single end point \\
+Full checkpoints & every 500 steps, keep last 2 & Resume after interruption \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Runs. Each dataset was trained twice with the same configuration: a 10k-step
+run and a 20k-step run. With a constant learning rate the first 10k steps of both runs
+follow the same recipe, so the 10k run serves as a replicate that measures run-to-run
+noise. Epochs are computed as steps $\times$ 16 / training-set size.}
+\label{tab:runs}
+\small
+\begin{tabular}{llrrrl}
+\toprule
+Run & Data & Steps & Epochs & Wall-clock & Role \\
+\midrule
+\texttt{ip2p\_long\_2000} & \IPP{} & 20{,}000 & 400 & 5 h 08 min & main \\
+\texttt{ip2p\_long} & \IPP{} & 10{,}000 & 200 & 2 h 40 min & replicate \\
+\texttt{magicbrush\_long\_2000} & \MB{} & 20{,}000 & 36 & 5 h 07 min & main \\
+\texttt{magicbrush\_long} & \MB{} & 10{,}000 & 18 & 2 h 38 min & replicate \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All runs used a single NVIDIA A100 80 GB GPU on a lab server, at 1.1--1.3 s per
+optimiser step (measured in a 100-step pilot). Note that the result folders named
+\texttt{\_2000} contain the 20{,}000-step runs.
+
+\subsection{Checkpoint selection and test protocol}
+\label{sec:protocol}
+\begin{enumerate}
+\item \textbf{Screening:} every snapshot and the pretrained model are scored on the same
+20 validation examples.
+\item \textbf{Full validation:} the two best snapshots by CLIP target similarity and the
+pretrained model are re-scored on 100 validation examples; the best of the two is
+selected. If it does not beat the pretrained model, it is still tested, but the
+conclusion is that fine-tuning brings no improvement.
+\item \textbf{Test, once:} the pretrained model and the selected snapshot are run on the
+whole test set. Everything after this point is reported as post-hoc analysis and is not
+used to change any choice.
+\end{enumerate}
+
+\paragraph{Inference settings} (fixed for all evaluations): 20 denoising steps with
+the checkpoint's default scheduler (Euler ancestral), $s_T = 7.5$, $s_I = 1.5$,
+$256\times256$, seed $123$ for every example. Both models therefore start from the same
+noise for each example, and any difference comes from the U-Net weights.
+
+\subsection{Metrics}
+Let $E(\cdot)$ be the CLIP ViT image embedding (L2-normalised), $x$ the input, $y$ the
+reference target and $\hat y$ the output.
+
+\begin{table}[H]
+\centering
+\caption{Automatic metrics. All are reference-based proxies, not direct measures of
+instruction following.}
+\label{tab:metrics}
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{5.2cm}>{\raggedright\arraybackslash}p{5.4cm}}
+\toprule
+Metric & Definition & Measures \\
+\midrule
+CLIP target sim.\ $\uparrow$ & $\cos(E(\hat y), E(y))$ & Semantic closeness to the
+reference edit (selection metric) \\
+Pixel MAE $\downarrow$ & $\frac{1}{3HW}\sum|\hat y - y|/255$ & Pixel-level closeness to
+the reference \\
+CLIP input sim.\ $\uparrow$ & $\cos(E(\hat y), E(x))$ & How much of the input is kept
+(vertical axis of Fig.~\ref{fig:papertradeoff}) \\
+CLIP direction sim.\ $\uparrow$ & $\cos(E(\hat y) - E(x),\, E(y) - E(x))$ & Whether the
+change goes in the same direction as the reference change \\
+Safety flags & count & Outputs replaced by a black image by the pipeline's safety
+checker \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The paper's directional similarity uses the change between the before and after
+\emph{captions}. Neither dataset provides both captions, so we use the image-space
+direction from input to reference target. It still depends on the reference, but only
+on the direction of change, so it penalises a valid alternative edit less than target
+similarity does. Absolute values are not comparable with the paper's Figure~8.
+
+\paragraph{Paired analysis.} Both models are evaluated on the same examples with the
+same seed, so for every metric we compute the per-example difference (fine-tuned minus
+pretrained), count how many examples improve or worsen, and report a 95\% paired
+bootstrap confidence interval of the mean difference (10{,}000 resamples, seed 42). A
+CI containing 0 means no conclusion of a difference. Since a safety-flagged black image
+can shift the mean, the main table keeps all examples and a sensitivity analysis drops
+examples flagged in either model.
+
+% =====================================================================
+\section{Results}
+\label{sec:results}
+
+\subsection{Training dynamics}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig_loss.png}
+\caption{Training loss of the 20k-step runs (light: logged values; dark: rolling mean).
+On \IPP{} the loss falls from 0.113 (first 500 steps) to 0.032 (last 500 steps), i.e.\
+the model progressively memorises 800 pairs over 400 epochs. On \MB{} it stays almost
+flat (0.055 to 0.049).}
+\label{fig:loss}
+\end{figure}
+
+The two curves already tell different stories. On \IPP{} the steadily falling training
+loss is not matched by validation metrics (next section), which is the signature of
+memorisation. On \MB{} the loss barely moves, yet the validation metrics improve a lot:
+the denoising loss is dominated by pixels that do not change in a local edit, so the
+change in \emph{where and how much} to edit is a small part of the total loss.
+
+\subsection{Validation over training steps and checkpoint selection}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig_val_steps.png}
+\caption{Screening on 20 fixed validation examples for every snapshot (log-scaled
+step axis). Blue: 20k-step run; orange dashed: 10k-step replicate; dotted: pretrained.}
+\label{fig:valsteps}
+\end{figure}
+
+\paragraph{\IPP{}.} CLIP direction similarity rises slightly above the pretrained model
+up to about 4{,}000 steps and then drops steadily, from 0.45 to 0.30 at 20k steps: the
+fine-tuned model edits less and less (input similarity rises) and stops following the
+instruction. The CLIP target peak at 4{,}000 steps (0.872 vs 0.836 for pretrained on 20
+images) does not survive re-scoring on 100 images (Table~\ref{tab:fullval}): the gain
+shrinks from $+0.036$ to $-0.0003$. The last snapshot (20k) shows an outlier with low
+MAE and very high input similarity, which corresponds to near-identity outputs
+(direction 0.30); it was not selected.
+
+\paragraph{\MB{}.} Every snapshot, even after 250 steps, is better than the pretrained
+model on all four metrics. The curve keeps improving until around 10k steps and then
+plateaus; there is no sign of overfitting up to 20k steps (36 epochs).
+
+\begin{table}[H]
+\centering
+\caption{Full validation (100 examples) of the two best screened snapshots and the
+pretrained model. $\star$ marks the selected snapshot. Numbers are from the 20k-step
+runs; the replicates selected the same snapshots.}
+\label{tab:fullval}
+\small
+\begin{tabular}{llccccc}
+\toprule
+Data & Model & CLIP target $\uparrow$ & MAE $\downarrow$ & CLIP input $\uparrow$ &
+Direction $\uparrow$ & Flags \\
+\midrule
+\multirow{3}{*}{\IPP{}} & pretrained & \textbf{0.8492} & 0.1573 & 0.8329 & 0.4557 & 2 \\
+& step-4000 $\star$ & 0.8489 & 0.1561 & 0.8305 & \textbf{0.4595} & 4 \\
+& step-6000 & 0.8447 & \textbf{0.1540} & \textbf{0.8473} & 0.4095 & 6 \\
+\midrule
+\multirow{3}{*}{\MB{}} & pretrained & 0.8381 & 0.1249 & 0.8373 & 0.2745 & 1 \\
+& step-10000 $\star$ & \textbf{0.9174} & \textbf{0.0741} & \textbf{0.9112} &
+\textbf{0.3791} & 0 \\
+& step-20000 & 0.9090 & 0.0770 & 0.9019 & 0.3785 & 2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On \IPP{} no snapshot beats the pretrained model on the selection metric, so by the
+protocol of Section~\ref{sec:protocol} the expected conclusion is ``no improvement''. In
+the 10k replicate, step-4000 scored 0.8499 against 0.8492, i.e.\ it ``beat'' the
+pretrained model by 0.0007; the same snapshot in two runs lands on either side of the
+baseline, which shows how small this difference is compared with the noise.
+
+\subsection{Test results}
+
+\begin{table}[H]
+\centering
+\caption{Test-set means (single evaluation). \IPP{}: 100 examples; \MB{}: 1{,}053
+examples. Fine-tuned = selected snapshot of the 20k-step run.}
+\label{tab:testmeans}
+\small
+\begin{tabular}{llccccc}
+\toprule
+Data & Model & CLIP target $\uparrow$ & MAE $\downarrow$ & CLIP input $\uparrow$ &
+Direction $\uparrow$ & Flags \\
+\midrule
+\multirow{2}{*}{\IPP{}} & pretrained & 0.8479 & 0.1663 & 0.8420 & 0.4457 & 5 \\
+& fine-tuned (4k) & 0.8431 & 0.1601 & 0.8424 & 0.4317 & 4 \\
+\midrule
+\multirow{2}{*}{\MB{}} & pretrained & 0.8186 & 0.1383 & 0.8136 & 0.2695 & 24 \\
+& fine-tuned (10k) & \textbf{0.8930} & \textbf{0.0907} & \textbf{0.8915} &
+\textbf{0.3313} & 33 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Paired analysis on the test set: mean difference fine-tuned $-$ pretrained,
+95\% paired bootstrap CI, and the number of examples that improve / worsen. Green: CI
+excludes 0 in favour of fine-tuning. The last column repeats the mean difference
+without examples flagged by the safety checker in either model (\IPP{} $n=94$, \MB{}
+$n=1{,}005$). The 10k replicate is given in parentheses.}
+\label{tab:paired}
+\small
+\begin{tabular}{llcccc}
+\toprule
+Data & Metric & $\Delta$ (replicate) & 95\% CI & Better / worse & $\Delta$ unflagged \\
+\midrule
+\multirow{4}{*}{\IPP{}}
+& CLIP target $\uparrow$ & $-0.0048$ ($-0.0021$) & $[-0.0196, +0.0105]$ & 48 / 49 & $-0.0084$ \\
+& MAE $\downarrow$ & $-0.0062$ ($-0.0063$) & $[-0.0211, +0.0084]$ & 43 / 54 & $-0.0039$ \\
+& CLIP input $\uparrow$ & $+0.0004$ ($+0.0029$) & $[-0.0190, +0.0205]$ & 46 / 51 & $-0.0042$ \\
+& Direction $\uparrow$ & $-0.0140$ ($-0.0117$) & $[-0.0448, +0.0159]$ & 45 / 52 & $-0.0156$ \\
+\midrule
+\multirow{4}{*}{\MB{}}
+& CLIP target $\uparrow$ & \pos{$+0.0744$} ($+0.0726$) & $[+0.0667, +0.0820]$ & 764 / 280 & $+0.0783$ \\
+& MAE $\downarrow$ & \pos{$-0.0476$} ($-0.0462$) & $[-0.0530, -0.0421]$ & 811 / 233 & $-0.0514$ \\
+& CLIP input $\uparrow$ & \pos{$+0.0779$} ($+0.0750$) & $[+0.0695, +0.0863]$ & 706 / 338 & $+0.0818$ \\
+& Direction $\uparrow$ & \pos{$+0.0618$} ($+0.0608$) & $[+0.0508, +0.0729]$ & 680 / 364 & $+0.0650$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{\IPP{}.} All four confidence intervals contain 0 and the counts of improved
+and worsened examples are close to even. The mean MAE is slightly lower but more
+examples get worse than better (43 vs 54), so the mean is driven by a few large
+changes. We conclude that fine-tuning brings \textbf{no measurable difference} on this
+data. The replicate gives the same picture.
+
+\paragraph{\MB{}.} All four intervals exclude 0 in favour of the fine-tuned model,
+65--77\% of the 1{,}053 test edits improve depending on the
+metric, and the result is unchanged when
+flagged examples are removed and when the replicate run is used. The improvement is
+\textbf{large and statistically clear}. One caveat is that the number of
+safety-flagged outputs grows from 24 to 33 (37 in the replicate); since a flagged output
+is a black image and lowers the scores, this works against the fine-tuned model in the
+main table.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.82\linewidth]{fig_test_scatter.png}
+\caption{Per-example test scores, pretrained (x) vs fine-tuned (y). Points above the
+diagonal are examples where fine-tuning helps. \IPP{} scatters symmetrically around
+the diagonal; on \MB{} most points lie above it.}
+\label{fig:scatter}
+\end{figure}
+
+\subsection{Image-guidance trade-off}
+\label{sec:tradeoff}
+
+A model can look better on target similarity simply because it changes less. Following
+the paper, we therefore sweep the image guidance $s_I\in\{1.0, 1.2, 1.5, 1.8, 2.2\}$ at
+$s_T = 7.5$ on 50 validation examples and plot input similarity against direction
+similarity (Figure~\ref{fig:tradeoff}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig_tradeoff.png}
+\caption{Trade-off curves on 50 validation examples, labels are $s_I$. Up and to the
+right is better.}
+\label{fig:tradeoff}
+\end{figure}
+
+\begin{itemize}
+\item \textbf{\MB{}:} the fine-tuned curve lies entirely above and to the right of the
+pretrained curve: at every $s_I$ it keeps more of the input \emph{and} follows the
+reference direction better. The gain is therefore not just ``editing less''.
+\item \textbf{\IPP{}:} the curves cross. The fine-tuned model is much less sensitive to
+$s_I$: its input similarity spans only 0.80--0.86 instead of 0.75--0.93. It is better
+at high $s_I$ (it still edits when the pretrained model mostly copies the input) and
+slightly worse at low $s_I$. Fine-tuning on a small in-distribution set thus
+\emph{compresses the guidance control} rather than improving the frontier.
+\end{itemize}
+
+\subsection{Qualitative examples}
+
+Figures~\ref{fig:qualip2p} and~\ref{fig:qualmb} show the first six test examples of
+each dataset whose outputs were not blocked by the safety checker, a rule fixed before
+looking at results. A blocked output is replaced by a black image by the Stable
+Diffusion safety checker, an NSFW classifier applied after generation; it says nothing
+about the edit itself. On \IPP{} this skips test example \#3 (``Make Zenobia look more
+like a gargoyle''), which was blocked for both models, most likely a false positive on
+a statue with a bare midriff. No \MB{} example among the first six was blocked.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{fig_qual_ip2p.png}
+\caption{\IPP{} test examples (test index on the left, instruction above each row). In
+\#5 the reference target is almost unchanged even though the instruction asks for a
+zombie: label noise in the synthetic data penalises both models for doing what the
+instruction asks.}
+\label{fig:qualip2p}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{fig_qual_mb.png}
+\caption{\MB{} test examples 0--5 (test index on the left, instruction above each
+row). The pretrained model tends to repaint the whole scene (\#4 changes the kitchen and
+adds an oversized cake); the fine-tuned model makes local edits that keep the scene, but
+sometimes under-edits (\#3: no giraffe).}
+\label{fig:qualmb}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.86\linewidth]{fig_ip2p_posthoc.png}
+\caption{Post-hoc selection (chosen \emph{after} seeing test results): the two largest
+gains and the two largest losses in CLIP target similarity on \IPP{} among unflagged
+examples. Gains occur when the reference keeps the layout and the pretrained model
+replaces the whole scene; losses occur when the reference itself replaces the scene
+(``giant lava tube'') or adds a large object (``coffee from Starbucks''), which the more
+conservative fine-tuned model does not do.}
+\label{fig:posthoc}
+\end{figure}
+
+\subsection{Run-to-run noise}
+\label{sec:noise}
+The 20k and 10k runs of each dataset share configuration and seed, but GPU
+non-determinism and resuming from checkpoints make them diverge. At the same snapshot
+step, their 20-example screening scores for CLIP target similarity differ by 0.0065 on
+average and by up to 0.017 (\IPP{}, step 8000) and 0.019 (\MB{}, step 2000)
+(Figure~\ref{fig:valsteps}, orange vs blue). This is as large as many of the
+step-to-step differences on \IPP{}, so the 20-example screen can rank snapshots only
+coarsely, and the selection on \IPP{} is a case of the winner's curse: the snapshot that
+looks best on a small noisy sample regresses toward the baseline on a larger one. On
+the test set, the two \MB{} replicates agree closely ($+0.0744$ vs $+0.0726$ CLIP
+target), so the \MB{} conclusion is robust to this noise.
+
+\subsection{Cost}
+A 20k-step run takes about 5 h 10 min of GPU time, a 10k-step run about 2 h 40 min. A
+U-Net snapshot in bf16 takes about 1.7 GB (13 snapshots $\approx$ 22 GB per 20k run),
+while a resumable full checkpoint with AdamW states is about 10 GB. Inference costs
+0.52--0.54 s per $256\times256$ image with 20 steps for both models, so fine-tuning adds
+no inference overhead.
+
+% =====================================================================
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{Why fine-tuning does not help on \IPP{}.} Three pieces of evidence point to
+the same cause: the checkpoint has already absorbed this distribution.
+\begin{enumerate}
+\item \emph{Provenance:} \IPP{} is a subsample of the authors' CLIP-filtered corpus
+(Section~\ref{sec:data}), generated by the same GPT-3, Prompt-to-Prompt and filtering
+pipeline that produced the checkpoint's training data, and possibly containing the same
+pairs.
+\item \emph{Baseline strength:} before any fine-tuning the pretrained model already
+reaches a much higher direction similarity on \IPP{} than on \MB{} (0.456 vs 0.275 on
+validation). There is little left to learn.
+\item \emph{Overfitting signature:} the training loss falls to a third of its initial
+value while validation direction similarity drops by a third, and the model drifts
+toward copying its input. With 800 pairs, 4{,}000 steps already means 80 epochs.
+\end{enumerate}
+Label noise in the synthetic references (Figure~\ref{fig:qualip2p}, example \#5) further
+limits what reference-based metrics can show on this data.
+
+\paragraph{Why it helps on \MB{}.} \MB{} differs from the synthetic corpus in exactly
+the ways that matter for editing: real photographs instead of generated ones, edits
+that are local (the rest of the photo is pixel-identical), and human-written
+instructions with a different style. The pretrained model tends to re-render the whole
+image; fine-tuning teaches it to keep the scene and edit locally, which raises input
+similarity and, at the same time, direction similarity. The trade-off curve
+(Figure~\ref{fig:tradeoff}) confirms that this is a genuine improvement rather than a
+shift along the old frontier.
+
+\paragraph{Data size versus data distribution.} It is tempting to explain the \IPP{}
+result by the small number of training pairs. Size clearly controls \emph{how fast}
+overfitting starts (400 epochs on \IPP{} vs 36 on \MB{} in the same number of steps).
+But \MB{} is also small, about 2--3\% of the original corpus, and still gives large
+gains. In our two experiments, however, size and distribution change together (800
+synthetic pairs vs 8{,}807 real ones), so they cannot be fully separated. The cleanest
+test is to fine-tune on a random 800-example subset of \MB{} with the same recipe: if
+it still improves over the pretrained model, distribution and not size is the deciding
+factor. We list this as the first item of future work.
+
+\paragraph{What the metrics do and do not show.} All four automatic metrics compare
+with one reference, and a valid edit that differs from the reference is penalised
+(paper Fig.~12). The direction metric and the trade-off curve reduce, but do not remove,
+this bias. The increase of safety-checker flags on \MB{} after fine-tuning (24 to 33)
+also deserves a look: it may reflect real-photo content containing people, or a change
+in the model's outputs that triggers the checker more often. Our conclusions therefore
+rest on several complementary automatic views (four metrics, paired intervals, the
+trade-off curve) together with visual inspection of the examples, not on a single
+score.
+
+% =====================================================================
+\section{Limitations and future work}
+\begin{itemize}
+\item \textbf{Confounded comparison:} data size and distribution differ between
+\IPP{} and \MB{}. Planned: \MB{}-800 subset ablation (about 2 GPU hours).
+\item \textbf{Small \IPP{} evaluation sets:} 100 test examples give CIs of about
+$\pm0.015$ for CLIP target similarity; small effects would not be detected.
+\item \textbf{Noisy checkpoint screening:} 20 examples per snapshot; a larger screen or
+averaging several seeds per example would make selection more reliable.
+\item \textbf{Single hyperparameter setting:} one learning rate ($10^{-5}$), no EMA, no
+learning-rate decay, $256\times256$ only. A lower LR or EMA might delay overfitting on
+\IPP{}; higher resolution might matter for the fine details of \MB{} edits.
+\item \textbf{Possible test overlap} between \IPP{} and the checkpoint's training data
+cannot be verified without the exact training manifest.
+\item \textbf{No other editing methods:} we compare the pretrained checkpoint with its
+fine-tuned versions only. A natural extension is to add training-free baselines such as
+SDEdit, as in the paper, under the same metrics and trade-off curve.
+\item \textbf{Automatic metrics only:} all quantitative results are reference-based
+proxies; a user study would show whether people prefer the fine-tuned edits.
+\end{itemize}
+
+% =====================================================================
+\section{Conclusion}
+Fine-tuning the public InstructPix2Pix checkpoint is not automatically useful. On data
+drawn from the same synthetic distribution it was trained on, continued training
+produces no measurable improvement on the test set and overfits after a few thousand
+steps, while making the model less responsive to image guidance. On real photographs
+with human-written instructions, the same recipe yields large, consistent and
+statistically clear gains on every metric and a better trade-off between following the
+instruction and preserving the input, with no extra inference cost. Selecting the
+number of steps on validation was essential in both cases, and replicate runs showed
+that a 20-image screen is too noisy to trust small differences. In short, what the new
+data teaches matters more than how much of it there is, while the amount of data sets
+how long one can train before overfitting.
+
+% =====================================================================
+\section*{Use of AI assistance}
+\addcontentsline{toc}{section}{Use of AI assistance}
+The team used an AI assistant to help choose the direction of the project, scaffold the
+code, generate the English figures from the exported results, and draft this report.
+The team ran all experiments, checked the numbers against the exported result files,
+and takes responsibility for the content.
+
+% =====================================================================
+\begin{thebibliography}{99}
+\addcontentsline{toc}{section}{References}
+\bibitem{brooks2023} T. Brooks, A. Holynski, A. A. Efros. InstructPix2Pix: Learning to
+Follow Image Editing Instructions. \emph{CVPR}, 2023.
+\url{https://arxiv.org/abs/2211.09800}
+\bibitem{ip2prepo} T. Brooks. InstructPix2Pix code and generated dataset.
+\url{https://github.com/timothybrooks/instruct-pix2pix}
+\bibitem{rombach2022} R. Rombach, A. Blattmann, D. Lorenz, P. Esser, B. Ommer.
+High-Resolution Image Synthesis with Latent Diffusion Models. \emph{CVPR}, 2022.
+\bibitem{hertz2023} A. Hertz, R. Mokady, J. Tenenbaum, K. Aberman, Y. Pritch,
+D. Cohen-Or. Prompt-to-Prompt Image Editing with Cross Attention Control. \emph{ICLR},
+2023.
+\bibitem{ho2021} J. Ho, T. Salimans. Classifier-Free Diffusion Guidance. \emph{NeurIPS
+Workshop on Deep Generative Models}, 2021.
+\bibitem{magicbrush} K. Zhang, L. Mo, W. Chen, H. Sun, Y. Su. MagicBrush: A Manually
+Annotated Dataset for Instruction-Guided Image Editing. \emph{NeurIPS Datasets and
+Benchmarks}, 2023. \url{https://huggingface.co/datasets/osunlp/MagicBrush}
+\bibitem{fusing} \texttt{fusing/instructpix2pix-1000-samples}.
+\url{https://huggingface.co/datasets/fusing/instructpix2pix-1000-samples}
+\bibitem{sayakpaulrepo} S. Paul. \texttt{instruct-pix2pix-dataset}.
+\url{https://github.com/sayakpaul/instruct-pix2pix-dataset}
+\bibitem{diffusers} Hugging Face Diffusers v0.35.1, InstructPix2Pix training example.
+\url{https://github.com/huggingface/diffusers/blob/v0.35.1/examples/instruct_pix2pix/train_instruct_pix2pix.py}
+\end{thebibliography}
+
+% =====================================================================
+\appendix
+\section{Full screening results}
+\label{app:screen}
+
+\begin{table}[H]
+\centering
+\caption{Screening on 20 validation examples, 20k-step runs. Bold: best per column.}
+\small
+\begin{tabular}{l cccc c cccc}
+\toprule
+& \multicolumn{4}{c}{\IPP{}} && \multicolumn{4}{c}{\MB{}} \\
+\cmidrule{2-5}\cmidrule{7-10}
+Step & Target & MAE & Input & Dir. && Target & MAE & Input & Dir. \\
+\midrule
+pretrained & 0.836 & 0.157 & 0.816 & 0.414 && 0.832 & 0.121 & 0.841 & 0.198 \\
+250    & 0.850 & 0.155 & 0.830 & 0.419 && 0.903 & 0.077 & 0.904 & 0.319 \\
+500    & 0.858 & 0.142 & 0.829 & 0.444 && 0.871 & 0.107 & 0.867 & 0.314 \\
+1{,}000  & 0.832 & 0.157 & 0.801 & 0.443 && 0.893 & 0.094 & 0.887 & 0.362 \\
+2{,}000  & 0.843 & 0.152 & 0.805 & \textbf{0.454} && 0.914 & 0.067 & \textbf{0.924} & 0.293 \\
+3{,}000  & 0.855 & 0.145 & 0.829 & 0.451 && 0.898 & 0.090 & 0.892 & 0.351 \\
+4{,}000  & \textbf{0.873} & 0.149 & 0.852 & 0.451 && 0.910 & 0.079 & 0.901 & 0.379 \\
+6{,}000  & 0.866 & 0.138 & 0.858 & 0.409 && 0.906 & 0.069 & 0.910 & 0.320 \\
+8{,}000  & 0.851 & 0.142 & 0.843 & 0.381 && 0.882 & 0.092 & 0.877 & 0.328 \\
+10{,}000 & 0.838 & 0.150 & 0.835 & 0.359 && 0.921 & 0.064 & 0.911 & 0.385 \\
+12{,}000 & 0.822 & 0.170 & 0.822 & 0.347 && 0.913 & 0.070 & 0.906 & 0.372 \\
+15{,}000 & 0.823 & 0.166 & 0.828 & 0.344 && 0.907 & 0.067 & 0.909 & 0.342 \\
+18{,}000 & 0.812 & 0.171 & 0.816 & 0.310 && 0.920 & 0.065 & 0.910 & \textbf{0.406} \\
+20{,}000 & 0.857 & \textbf{0.125} & \textbf{0.873} & 0.304 && \textbf{0.923} & \textbf{0.064} & 0.911 & 0.404 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Reproducing the figures}
+All numbers and figures in Section~\ref{sec:results} are produced from the exported
+result archives by the script below, which also prints the tables above:
+\begin{center}\small\texttt{python A2/instructpix2pix/make\_report\_figures.py}\end{center} The training and evaluation pipeline is the notebook \texttt{A2/A2\_Server.ipynb}, and
+the server setup is described in \texttt{A2/docs/SERVER.md}.
+
+\end{document}
